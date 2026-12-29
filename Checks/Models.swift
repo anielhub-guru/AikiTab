@@ -6,6 +6,13 @@ struct ModelCheck {
         let tags = Data(#"{"models":[{"name":"test:cloud"},{"name":"remote","remote_host":"https://example.com"},{"name":"a:1b"},{"name":"b:3b-cloud"},{"name":"foo","remote_model":"other"}]}"#.utf8)
         precondition(CompletionEngine.localNames(tags) == ["a:1b"])
         precondition(CompletionEngine.localNames(Data()).isEmpty)
+        let warmup = CompletionEngine.warmupRequest("a:1b")
+        precondition(warmup.url?.absoluteString == "http://127.0.0.1:11434/api/generate")
+        precondition(warmup.httpMethod == "POST")
+        let body = try! JSONSerialization.jsonObject(with: warmup.httpBody!) as! [String: Any]
+        precondition(body["model"] as? String == "a:1b" && body["keep_alive"] as? String == "10m")
+        precondition(body["prompt"] == nil && body["suffix"] == nil)
+        precondition((body["options"] as? [String: Int])?["num_ctx"] == 2048)
         func check(_ input: String, _ expected: String, prefix: String = "") {
             precondition(CompletionEngine.filtered(input, prefix: prefix) == expected)
         }

@@ -24,6 +24,18 @@ enum CompletionEngine {
         }.resume()
     }
 
+    // No prompt or editor text. Match the context used for real completions.
+    static func warmupRequest(_ model: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/generate")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "model": model, "stream": false, "keep_alive": "10m", "options": ["num_ctx": 2048]
+        ])
+        return request
+    }
+
     static func clean(_ raw: String) -> String {
         let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")

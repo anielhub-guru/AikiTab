@@ -17,6 +17,9 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var enabled = true
     private var checking = false
     private var modelUnavailable = false
+    private var warmup: URLSessionDataTask?
+    private var lastModelUse = Date.distantPast
+
     private let modelMenu = NSMenu(title: "Model")
     private var model = UserDefaults.standard.string(forKey: "selectedLocalModel") ?? CompletionEngine.defaultModel
     private var models: [String] = []
@@ -113,10 +116,19 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) { reloadModels() }
 
+    private func warmIfNeeded() {
+        guard enabled, tap != nil, models.contains(model),
+              Date().timeIntervalSince(lastModelUse) >= 600 else { return }
+        lastModelUse = Date()
+        warmup = URLSession.shared.dataTask(with: CompletionEngine.warmupRequest(model))
+        warmup?.resume()
+    }
+
     private func reloadModels() {
         CompletionEngine.installed { [weak self] names in
             guard let self else { return }
             self.models = names
+            self.warmIfNeeded()
             self.populateModels()
         }
     }
@@ -136,7 +148,10 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectModel(_ item: NSMenuItem) {
         guard models.contains(item.title), model != item.title else { return }
         cancel()
+        warmup?.cancel()
+        lastModelUse = .distantPast
         model = item.title
+        warmIfNeeded()
         UserDefaults.standard.set(model, forKey: "selectedLocalModel")
         modelUnavailable = false
         populateModels()
@@ -153,7 +168,11 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle.state = enabled ? .on : .off
         if !enabled || !AXIsProcessTrusted() {
             stopChromeObserver()
-            if let tap { CFMachPortInvalidate(tap); self.tap = nil; cancel() }
+            if let tap {
+                warmup?.cancel()
+                lastModelUse = .distantPast
+                CFMachPortInvalidate(tap); self.tap = nil; cancel()
+            }
             status.button?.title = enabled ? "AikiTab !" : "AikiTab ○"
             info.title = enabled ? "Allow Accessibility in System Settings" : "Off"
             return
@@ -175,6 +194,7 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CGEvent.tapEnable(tap: port, enable: true)
         status.button?.title = "AikiTab"
         info.title = "Ready"
+        warmIfNeeded()
         activateEditor()
     }
 
@@ -194,7 +214,10 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.generation == token else { return }
             let pid = self.front
             guard pid > 0 else { self.updateCaret(false); return }
-            self.read(pid, token) { self.updateCaret($0 != nil) }
+            self.read(pid, token) { cursor in
+                if cursor != nil { self.warmIfNeeded() }
+                self.updateCaret(cursor != nil)
+            }
         }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
@@ -258,7 +281,7 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let token = generation
         let work = DispatchWorkItem { [weak self] in self?.suggest(token, changed: changed) }
         pending = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10, execute: work)
     }
 
     private func read(_ pid: pid_t, _ token: Int, retryMissing: Bool = false, _ done: @escaping (Cursor?) -> Void) {
@@ -299,6 +322,7 @@ final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
             if cursor.aceSize != nil { self.log.debug("Ace caret located") }
+            self.lastModelUse = Date()
             self.request = CompletionEngine.complete(cursor.before, cursor.after, model: self.model) { text in
                 DispatchQueue.main.async {
                     guard self.generation == token else { return }
