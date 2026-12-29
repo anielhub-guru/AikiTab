@@ -8,7 +8,7 @@ No subscriptions. No API keys.
 
 <a href="https://www.youtube.com/shorts/BlMFkjOZJ2w"><img src="media/AikiTab-Cover.jpg" width="230" alt="Watch AikiTab autocomplete beyond VS Code on YouTube"></a>
 
-[Watch the 18-second demo on YouTube](https://www.youtube.com/shorts/BlMFkjOZJ2w) · [Download the MP4](media/AikiTab-Short.mp4?raw=true)
+[Watch the 18-second demo on YouTube](https://www.youtube.com/shorts/BlMFkjOZJ2w)
 
 ## Installation
 
