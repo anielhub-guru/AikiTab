@@ -64,5 +64,3 @@ The first command builds the app, installer and release ZIP. The second starts s
 AikiTab is available under the [Functional Source License 1.1 with MIT Future License](LICENSE) (FSL-1.1-MIT). You can use it internally, study it, modify it and share it under the license terms. The license restricts offering the software to others in a competing commercial product or service.
 
 Each version also becomes available under MIT two years after its release. Ollama and Qwen have their own licenses.
-
-© 2026 Oluwaseun Daniel
