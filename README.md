@@ -35,7 +35,9 @@ def average(numbers):
 
 Suggestions can span up to five lines. Try Notes, Pages, TextEdit, or Gmail and ChatGPT in Chrome. Support depends on how each editor exposes text and cursor position to macOS.
 
-Click **AikiTab → Autocomplete** to toggle suggestions.
+Click **AikiTab → Autocomplete** to toggle suggestions. Pick an installed Ollama model under **AikiTab → Model**. AikiTab remembers your choice. Qwen2.5-Coder 0.5B Base is the default. Larger models can take longer, and general-purpose models may produce less useful completions.
+
+Chrome support includes normal web forms, rich-text fields and Ace editors such as JSON Formatter. Ace previews use the current line. Custom editors must expose text and a usable caret to macOS.
 
 | Menu bar | Meaning |
 | --- | --- |

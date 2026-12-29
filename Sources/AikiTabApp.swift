@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import OSLog
 
 @main
-final class AikiTabApp: NSObject, NSApplicationDelegate {
+final class AikiTabApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let toggle = NSMenuItem(title: "Autocomplete", action: #selector(switchMode), keyEquivalent: "")
     private let info = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
@@ -17,6 +17,9 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
     private var enabled = true
     private var checking = false
     private var modelUnavailable = false
+    private let modelMenu = NSMenu(title: "Model")
+    private var model = UserDefaults.standard.string(forKey: "selectedLocalModel") ?? CompletionEngine.defaultModel
+    private var models: [String] = []
     private var chromeObserver: AXObserver?
     private var ignoreChromeEditsUntil: TimeInterval = 0
     private let log = Logger(subsystem: "local.aikitab.desktop", category: "Chrome")
@@ -34,6 +37,9 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         toggle.target = self
         menu.addItem(toggle)
+        menu.addItem(withTitle: "Model", action: nil, keyEquivalent: "").submenu = modelMenu
+        menu.delegate = self
+        reloadModels()
         menu.addItem(info)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit AikiTab", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -105,6 +111,38 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    func menuWillOpen(_ menu: NSMenu) { reloadModels() }
+
+    private func reloadModels() {
+        CompletionEngine.installed { [weak self] names in
+            guard let self else { return }
+            self.models = names
+            self.populateModels()
+        }
+    }
+
+    private func populateModels() {
+        modelMenu.removeAllItems()
+        for name in models {
+            let item = modelMenu.addItem(withTitle: name, action: #selector(selectModel(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = name == model ? .on : .off
+        }
+        if models.isEmpty {
+            modelMenu.addItem(withTitle: "No local models available", action: nil, keyEquivalent: "")
+        }
+    }
+
+    @objc private func selectModel(_ item: NSMenuItem) {
+        guard models.contains(item.title), model != item.title else { return }
+        cancel()
+        model = item.title
+        UserDefaults.standard.set(model, forKey: "selectedLocalModel")
+        modelUnavailable = false
+        populateModels()
+        scheduleCaretCheck()
+    }
+
     @objc private func switchMode() {
         enabled.toggle()
         cancel()
@@ -144,7 +182,7 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
         guard enabled, tap != nil else { return }
         let title = modelUnavailable ? "AikiTab !" : (eligible ? "AikiTab" : "AikiTab ~")
         if status.button?.title != title { status.button?.title = title }
-        info.title = modelUnavailable ? "Check Ollama and Qwen 0.5B Base"
+        info.title = modelUnavailable ? "Check Ollama and \(model)"
             : (eligible ? "Ready" : "No eligible caret at line end")
     }
 
@@ -195,11 +233,11 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
                 return false
             }
             let token = generation
-            read(cursor.pid, token) { current in
-                guard cursor.matches(current) else { self.updateCaret(current != nil); return }
+            read(cursor.pid, token, retryMissing: cursor.composer) { current in
+                guard cursor.matches(current, accepting: true) else { self.updateCaret(current != nil); return }
                 if cursor.composer { self.ignoreChromeEditsUntil = ProcessInfo.processInfo.systemUptime + 0.5 }
-                if text.contains("\n") || text.contains("\t") {
-                    // Insert the block as text. Never synthesize Return in a chat.
+                if !cursor.composer && (text.contains("\n") || text.contains("\t")) {
+                    // Preserve native editors' existing block insertion.
                     if !cursor.replaceSelection(text) { self.info.title = "Editor declined text insertion" }
                 } else {
                     self.insert(text, pid: cursor.pid)
@@ -223,11 +261,18 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
-    private func read(_ pid: pid_t, _ token: Int, _ done: @escaping (Cursor?) -> Void) {
+    private func read(_ pid: pid_t, _ token: Int, retryMissing: Bool = false, _ done: @escaping (Cursor?) -> Void) {
         reader.async {
             let value = Cursor.read(pid: pid)
             DispatchQueue.main.async {
                 guard self.generation == token else { return }
+                if retryMissing, value == nil, self.front == pid {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                        guard self.generation == token, self.front == pid else { return }
+                        self.read(pid, token, done)
+                    }
+                    return
+                }
                 done(self.front == pid ? value : nil)
             }
         }
@@ -247,7 +292,14 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
             self.updateCaret(true)
             if let changed, !cursor.composer || !CFEqual(changed, cursor.element) { return }
             if cursor.composer { self.log.debug("Composer caret located") }
-            self.request = CompletionEngine.complete(cursor.before, cursor.after) { text in
+            guard self.model == CompletionEngine.defaultModel || self.models.contains(self.model) else {
+                self.modelUnavailable = true
+                self.updateCaret(true)
+                self.reloadModels()
+                return
+            }
+            if cursor.aceSize != nil { self.log.debug("Ace caret located") }
+            self.request = CompletionEngine.complete(cursor.before, cursor.after, model: self.model) { text in
                 DispatchQueue.main.async {
                     guard self.generation == token else { return }
                     self.modelUnavailable = text == nil
@@ -260,7 +312,8 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
                             guard token == self.generation, self.front == cursor.pid, cursor.matches(latest),
                                   let visible = self.overlay.show(text, at: cursor.rect, metrics: metrics) else { return }
                             self.shown = (cursor, visible)
-                            if cursor.composer { self.log.debug("Composer suggestion visible") }
+                            if cursor.aceSize != nil { self.log.debug("Ace suggestion visible") }
+                            else if cursor.composer { self.log.debug("Composer suggestion visible") }
                         }
                     }
                 }
@@ -283,13 +336,10 @@ final class AikiTabApp: NSObject, NSApplicationDelegate {
 
     private func insert(_ text: String, pid: pid_t) {
         guard front == pid, let source = CGEventSource(stateID: .privateState) else { return }
-        for char in text {
-            let units = Array(String(char).utf16)
+        for part in TextKeys.parts(text) {
+            guard front == pid else { return }
             for down in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { return }
-                event.flags = []
-                event.setIntegerValueField(.eventSourceUserData, value: 0x41494B49)
-                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                guard let event = TextKeys.event(part, source: source, down: down) else { return }
                 event.postToPid(pid)
             }
         }

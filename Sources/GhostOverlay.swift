@@ -47,7 +47,7 @@ final class GhostOverlay {
         let parts = display.components(separatedBy: "\n")
         outer: for (index, part) in parts.enumerated() {
             if index > 0 {
-                guard metrics.replace, row+1 < limit else { break }
+                guard metrics.replace || metrics.typeLines, row+1 < limit else { break }
                 accepted += "\n"
                 row += 1
             }

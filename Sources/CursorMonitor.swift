@@ -8,6 +8,7 @@ struct Cursor {
     let before: String
     let after: String
     var composer = false
+    var aceSize: CGFloat?
 
     struct Metrics {
         var field: CGRect?
@@ -16,6 +17,7 @@ struct Cursor {
         var size: CGFloat?
         var multiline = false
         var replace = false
+        var typeLines = false
     }
 
     // Only measure the field when a suggestion is ready, off the event-tap thread.
@@ -30,6 +32,11 @@ struct Cursor {
             return result
         }
         var m = Metrics()
+        if let aceSize {
+            m.name = "Menlo"
+            m.size = aceSize
+            return m
+        }
         var origin = CGPoint.zero, size = CGSize.zero
         if let a = read("AXPosition"), let b = read("AXSize"),
            CFGetTypeID(a) == AXValueGetTypeID(), CFGetTypeID(b) == AXValueGetTypeID(),
@@ -55,7 +62,8 @@ struct Cursor {
         }
         m.multiline = read("AXRole") as? String == "AXTextArea" && after.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var writable = DarwinBoolean(false)
-        m.replace = AXUIElementIsAttributeSettable(element, "AXSelectedText" as CFString, &writable) == .success && writable.boolValue
+        m.replace = !composer && AXUIElementIsAttributeSettable(element, "AXSelectedText" as CFString, &writable) == .success && writable.boolValue
+        m.typeLines = composer && m.multiline
         return m
     }
 
@@ -63,15 +71,13 @@ struct Cursor {
         AXUIElementSetAttributeValue(element, "AXSelectedText" as CFString, text as CFString) == .success
     }
 
-    func matches(_ other: Cursor?) -> Bool {
-        guard let other else { return false }
-        if composer && other.composer {
-            return pid == other.pid && CFEqual(element, other.element) && offset == other.offset
-                && before == other.before && after == other.after
-                && abs(rect.minX-other.rect.minX) <= 2 && abs(rect.midY-other.rect.midY) <= 2
-        }
-        return pid == other.pid && CFEqual(element, other.element) && offset == other.offset
-            && rect == other.rect && before == other.before && after == other.after
+    func matches(_ other: Cursor?, accepting: Bool = false) -> Bool {
+        guard let other, pid == other.pid, CFEqual(element, other.element),
+              offset == other.offset, before == other.before, after == other.after,
+              composer == other.composer else { return false }
+        guard composer else { return rect == other.rect }
+        // Chrome can reflow the same insertion point after the preview appears.
+        return accepting || (abs(rect.minX-other.rect.minX) <= 2 && abs(rect.midY-other.rect.midY) <= 2)
     }
 
     static func usesWebEditor(_ id: String?) -> Bool {
@@ -126,6 +132,32 @@ struct Cursor {
             }
         }
         let composer = bundle == "com.google.Chrome" && isComposer(field)
+        if composer, role == "AXTextArea", let pos = selectionRange?.location, pos > 0,
+           let frameValue = attribute("AXFrame", of: field), CFGetTypeID(frameValue) == AXValueGetTypeID() {
+            var frame = CGRect.zero
+            if AXValueGetValue(frameValue as! AXValue, .cgRect, &frame), frame.height <= 4, frame.width <= 5,
+               let value = attribute("AXValue", of: field) as? String, pos <= value.utf16.count,
+               let (prefix, suffix) = chromeText((value as NSString).substring(to: pos), (value as NSString).substring(from: pos)) {
+                let classes = attribute("AXDOMClassList", of: field) as? [String] ?? []
+                let label = attribute("AXDescription", of: field) as? String ?? ""
+                if classes.contains("ace_text-input") || label.hasPrefix("Cursor at row") {
+                    var size: CGFloat = 16
+                    var sample = CFRange(location: pos-1, length: 1)
+                    var result: CFTypeRef?
+                    if let param = AXValueCreate(.cfRange, &sample),
+                       AXUIElementCopyParameterizedAttributeValue(field, "AXAttributedStringForRange" as CFString, param, &result) == .success,
+                       let run = result as? NSAttributedString, run.length > 0,
+                       let font = run.attribute(NSAttributedString.Key("AXFont"), at: 0, effectiveRange: nil) as? NSDictionary,
+                       let points = font["AXFontSize"] as? NSNumber, (9...40).contains(points.intValue) {
+                        size = CGFloat(points.doubleValue)
+                    }
+                    if let anchor = aceCaret(frame: frame, fontSize: size) {
+                        return Cursor(element: field, pid: pid, offset: pos, rect: anchor, before: prefix,
+                                      after: suffix, composer: true, aceSize: size)
+                    }
+                }
+            }
+        }
         if composer, let cursor = chromeCursor(field, pid: pid,
             markers: attribute("AXSelectedTextMarkerRange", of: field),
             value: attribute("AXValue", of: field) as? String, selection: selectionRange) {

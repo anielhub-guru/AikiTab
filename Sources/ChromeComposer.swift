@@ -3,8 +3,9 @@ import Cocoa
 // Chrome can expose a valid selection as text markers even when integer
 // offsets omit paragraph breaks. Keep both ends inside the same editor.
 extension Cursor {
-    static func composerHost(_ host: String?) -> Bool {
-        host == "mail.google.com" || host == "chatgpt.com"
+    static func supportsPage(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return url.isFileURL || (["http", "https"].contains(url.scheme) && url.host != nil)
     }
 
     static func isComposer(_ field: AXUIElement) -> Bool {
@@ -13,18 +14,30 @@ extension Cursor {
             AXUIElementCopyAttributeValue(element, key as CFString, &result)
             return result
         }
-        guard value(field, "AXRole") as? String == "AXTextArea" else { return false }
+        guard let role = value(field, "AXRole") as? String,
+              ["AXTextArea", "AXTextField", "AXComboBox"].contains(role),
+              value(field, "AXSubrole") as? String != "AXSecureTextField",
+              value(field, "AXProtectedContent") as? Bool != true else { return false }
         var node = field
         for _ in 0..<32 {
             if value(node, "AXRole") as? String == "AXWebArea" {
                 let raw = value(node, "AXURL")
                 let url = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
-                return url?.scheme == "https" && composerHost(url?.host)
+                return supportsPage(url)
             }
             guard let parent = value(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
             node = parent as! AXUIElement
         }
         return false
+    }
+
+    // Ace moves a transparent textarea directly underneath its rendered caret.
+    // Its 1px frame is an anchor, not the width or height of the editor.
+    static func aceCaret(frame: CGRect, fontSize: CGFloat) -> CGRect? {
+        guard (0...5).contains(frame.width), (0...4).contains(frame.height),
+              frame.minX.isFinite, frame.minY.isFinite, frame.origin != .zero else { return nil }
+        let height = (max(9, min(40, fontSize)) * 1.3).rounded()
+        return CGRect(x: frame.maxX, y: frame.minY-height, width: 0, height: height)
     }
 
     static func chromeCursor(_ field: AXUIElement, pid: pid_t, markers: CFTypeRef?,
