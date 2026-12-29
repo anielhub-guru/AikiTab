@@ -1,0 +1,24 @@
+# macOS and Xcode
+.DS_Store
+*.xcuserstate
+xcuserdata/
+DerivedData/
+*.dSYM/
+
+# Swift and local build products
+.build/
+.swiftpm/
+*.app/
+*.zip
+*.dmg
+*.pkg
+/inline.png
+/browser-check
+/inline
+/smoke
+
+# Local settings
+.env
+.env.*
+!.env.example
+*.log
