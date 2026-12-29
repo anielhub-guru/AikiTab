@@ -59,6 +59,10 @@ open "Install AikiTab.app"
 
 The first command builds the app, installer and release ZIP. The second starts setup. You may need to grant Accessibility again after rebuilding.
 
+## Support
+
+☕ If AikiTab saves you a few keystrokes, [buy me a coffee](https://selar.com/showlove/oluwaseundaniel).
+
 ## License
 
 AikiTab is available under the [Functional Source License 1.1 with MIT Future License](LICENSE) (FSL-1.1-MIT). You can use it internally, study it, modify it and share it under the license terms. The license restricts offering the software to others in a competing commercial product or service.
